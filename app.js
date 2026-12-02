@@ -16,12 +16,29 @@ const MONEY = /\$\s?\d[\d,]*(?:\.\d{1,2})?/;
 const LABEL = /(estimated|earning|revenue|balance|payout|this month|total|approximate)/i;
 const DEAD = /(ended|expired|no longer|not eligible|not available)/i;
 
+function dayRange(text) {
+  const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const FULL = new RegExp("^(?:from\\s+|days?\\s+)?(\\d{1,2})(?:st|nd|rd|th)?" + SEP + "(\\d{1,2})(?:st|nd|rd|th)?(?:\\s+(" + MON + "))?(?:,?\\s+(\\d{4}))?$", "i");
+  const LOOSE = /(?<![$\d\/.:-])\b(\d{1,2})\s*(?:-|\u2013|\u2014|to)\s*(\d{1,2})\b(?![\d%\/.:-]|\s*(?:%|videos?|views?|posts?|reels?|minutes?|mins?|seconds?|hours?|followers?|days?|k\b))/i;
+  for (const seg of text.split(" | ")) {
+    let m = seg.match(FULL), mon = null, yr = null;
+    if (m) { mon = m[3] || null; yr = m[4] || null; }
+    else if (!seg.includes("$")) m = seg.match(LOOSE);
+    if (!m) continue;
+    const a = +m[1], b = +m[2];
+    if (a < 1 || b > 31 || b < a) continue;
+    let name = mon ? mon.slice(0, 3) : names[new Date().getMonth()];
+    name = name[0].toUpperCase() + name.slice(1).toLowerCase();
+    return { start: name + " " + a, end: name + " " + b + (yr ? ", " + yr : ""), approx: !mon };
+  }
+  return null;
+}
 function findRange(text) {
   let m = text.match(RANGE);
   if (m) return { start: m[1].trim(), end: m[2].trim() };
   m = text.match(SHORT);
   if (m) { const mon = m[1].split(/\s+/)[0]; return { start: m[1].trim(), end: mon + " " + m[2] + (m[3] ? ", " + m[3] : "") }; }
-  return null;
+  return dayRange(text);
 }
 function parseDate(s) {
   if (!s || !/[a-z]/i.test(s)) return null;
@@ -130,7 +147,7 @@ function daysLeft(due) {
 function render() {
   const list = $("list"); list.textContent = "";
   bonuses.sort((a, b) => (a.due || "9").localeCompare(b.due || "9"));
-  bonuses.filter((b) => !(b.auto && b.due && daysLeft(b.due) < 0)).forEach((b) => {
+  bonuses.filter((b) => !(b.auto && b.due && daysLeft(b.due) < 0 && !(b.range && b.range.approx))).forEach((b) => {
     const row = document.createElement("div"); row.className = "item";
     const left = document.createElement("div");
     const name = document.createElement("div"); name.textContent = b.title; if (b.done) name.className = "done";
@@ -200,6 +217,35 @@ $("ics").onclick = () => {
   const blob = new Blob([makeIcs([$("t1").value, $("t2").value])], { type: "text/calendar" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "bonus-reminder.ics"; a.click();
 };
+function loadScript(src) {
+  return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("load")); document.head.append(s); });
+}
+async function prepImage(file) {
+  const bmp = await createImageBitmap(file);
+  const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+  const x = c.getContext("2d"); x.drawImage(bmp, 0, 0);
+  const img = x.getImageData(0, 0, c.width, c.height), d = img.data; let sum = 0;
+  for (let i = 0; i < d.length; i += 16) sum += (d[i] + d[i + 1] + d[i + 2]) / 3;
+  if (sum / (d.length / 16) < 110) { for (let i = 0; i < d.length; i += 4) { d[i] = 255 - d[i]; d[i + 1] = 255 - d[i + 1]; d[i + 2] = 255 - d[i + 2]; } x.putImageData(img, 0, 0); }
+  return c;
+}
+$("shotBtn").onclick = () => $("shot").click();
+$("shot").onchange = async (e) => {
+  const files = [...e.target.files]; if (!files.length) return;
+  const msg = $("pasteMsg");
+  try {
+    msg.textContent = "Loading reader (first time needs internet)...";
+    if (!window.Tesseract) await loadScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
+    const worker = await Tesseract.createWorker("eng", 1, { logger: (m) => { if (m.status === "recognizing text") msg.textContent = "Reading screenshot... " + Math.round(m.progress * 100) + "%"; } });
+    let text = "";
+    for (const f of files) { const r = await worker.recognize(await prepImage(f)); text += r.data.text + "\n"; }
+    await worker.terminate();
+    text = text.replace(/\bS(?=\d[\d,]*\.\d{2}\b)/g, "$");
+    $("paste").value = text;
+    applyParsed(parsePage(text));
+  } catch { msg.textContent = "Could not read the screenshot. Check your internet and try again."; }
+  e.target.value = "";
+};
 $("readBtn").onclick = () => applyParsed(parsePage($("paste").value));
 $("saveU").onclick = () => {
   cfg = { goal: Number($("goal").value) || 25, payDay: Number($("payDay").value) || 21 }; save("cfg", cfg); renderSummary();
@@ -215,6 +261,14 @@ $("goal").value = cfg.goal; $("payDay").value = cfg.payDay;
 $("uBonus").value = urls.bonus; $("uMon").value = urls.mon;
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 if ("Notification" in window && Notification.permission === "granted") $("notif").textContent = "Notifications are on";
+if (location.hash.startsWith("#sync=")) {
+  try {
+    const b64 = location.hash.slice(6).replace(/-/g, "+").replace(/_/g, "/");
+    const p = JSON.parse(decodeURIComponent(escape(atob(b64))));
+    history.replaceState(null, "", location.pathname);
+    applyParsed({ money: p.money ?? null, moneyRange: p.moneyRange || null, bonuses: p.bonuses || [] });
+  } catch { $("pasteMsg").textContent = "Could not read that link."; }
+}
 const shared = new URLSearchParams(location.search);
 const sharedText = shared.get("text") || shared.get("title");
 if (sharedText) { $("paste").value = sharedText; history.replaceState(null, "", location.pathname); applyParsed(parsePage(sharedText)); }
