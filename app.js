@@ -6,7 +6,9 @@ const DEFAULT_URL = "https://www.facebook.com/professional_dashboard/monetizatio
 let urls = load("urls", { bonus: DEFAULT_URL, mon: DEFAULT_URL });
 let bonuses = load("bonuses", []);
 let cfg = load("cfg", { goal: 25, payDay: 21 });
+let marks = load("daymarks", {});
 
+/* ---------- reading text ---------- */
 const MON = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)[a-z]*\\.?";
 const D = "(?:" + MON + "\\s+\\d{1,2}(?:,?\\s+\\d{4})?|\\d{1,2}\\s+" + MON + "(?:,?\\s+\\d{4})?|\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{2,4})";
 const SEP = "\\s*(?:-|\u2013|\u2014|to|until|through)\\s*";
@@ -15,9 +17,12 @@ const SHORT = new RegExp("(" + MON + "\\s+\\d{1,2})" + SEP + "(\\d{1,2})(?:,?\\s
 const MONEY = /\$\s?\d[\d,]*(?:\.\d{1,2})?/;
 const LABEL = /(estimated|earning|revenue|balance|payout|this month|total|approximate)/i;
 const DEAD = /(ended|expired|no longer|not eligible|not available)/i;
+const FLUFF = /(learn more|what is|how to|how it works|eligib|terms|about|invitation|tips|view all|see all|requirement|guideline|policy)/i;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const norm = (s) => s.toLowerCase().replace(/[^a-z]/g, "");
+const hash = (s) => { let h = 5381; for (const c of s) h = ((h << 5) + h + c.charCodeAt(0)) >>> 0; return h.toString(36); };
 
 function dayRange(text) {
-  const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const FULL = new RegExp("^(?:from\\s+|days?\\s+)?(\\d{1,2})(?:st|nd|rd|th)?" + SEP + "(\\d{1,2})(?:st|nd|rd|th)?(?:\\s+(" + MON + "))?(?:,?\\s+(\\d{4}))?$", "i");
   const LOOSE = /(?<![$\d\/.:-])\b(\d{1,2})\s*(?:-|\u2013|\u2014|to)\s*(\d{1,2})\b(?![\d%\/.:-]|\s*(?:%|videos?|views?|posts?|reels?|minutes?|mins?|seconds?|hours?|followers?|days?|k\b))/i;
   for (const seg of text.split(" | ")) {
@@ -27,7 +32,7 @@ function dayRange(text) {
     if (!m) continue;
     const a = +m[1], b = +m[2];
     if (a < 1 || b > 31 || b < a) continue;
-    let name = mon ? mon.slice(0, 3) : names[new Date().getMonth()];
+    let name = mon ? mon.slice(0, 3) : MONTHS[new Date().getMonth()];
     name = name[0].toUpperCase() + name.slice(1).toLowerCase();
     return { start: name + " " + a, end: name + " " + b + (yr ? ", " + yr : ""), approx: !mon };
   }
@@ -56,6 +61,17 @@ function rangeText(r) {
   if (end) { end.setHours(23, 59, 59); const n = Math.ceil((end - Date.now()) / 864e5); t += n < 0 ? " (ended)" : n === 0 ? " (ends today)" : " (" + n + " days left)"; }
   return t;
 }
+function cleanBonuses(list) {
+  const out = [], names = new Set(), sigs = new Set();
+  list.forEach((b) => {
+    const key = norm(b.title || "");
+    const sig = (b.range ? b.range.start + "|" + b.range.end : "") + "|" + (b.amount || "");
+    if (!key || (!b.range && !b.amount && !b.when)) return;
+    if ([...names].some((k) => k.includes(key) || key.includes(k)) || (sig !== "|" && sigs.has(sig))) return;
+    names.add(key); sigs.add(sig); out.push(b);
+  });
+  return out.slice(0, 4);
+}
 function parsePage(text) {
   const lines = text.split("\n").map((s) => s.trim()).filter(Boolean);
   let money = null, moneyRange = null;
@@ -65,25 +81,26 @@ function parsePage(text) {
     const ctx = [lines[i - 2], lines[i - 1], lines[i], lines[i + 1]].filter(Boolean).join(" ");
     if (LABEL.test(ctx)) { money = parseFloat(m[0].replace(/[$,\s]/g, "")); moneyRange = findRange(lines.slice(Math.max(0, i - 3), i + 4).join(" | ")); }
   }
-  const out = [], seen = new Set();
+  const out = [];
   lines.forEach((l, i) => {
-    if (!/bonus/i.test(l) || l.length > 90) return;
+    if (!/bonus/i.test(l) || l.length > 60 || l.split(/\s+/).length > 8 || FLUFF.test(l)) return;
     let end = i + 1; while (end < lines.length && end < i + 5 && !/bonus/i.test(lines[end])) end++;
     const ctx = lines.slice(i, end).join(" | ");
-    if (DEAD.test(ctx) || seen.has(l.toLowerCase())) return;
-    seen.add(l.toLowerCase());
-    const amt = ctx.match(MONEY);
-    out.push({ title: l, amount: amt ? amt[0] : "", range: findRange(ctx) });
+    if (DEAD.test(ctx)) return;
+    const amt = ctx.match(MONEY), w = ctx.match(/\d+\s+(?:day|days|hour|hours)\s+(?:left|remaining)/i);
+    out.push({ title: l, amount: amt ? amt[0] : "", when: w ? w[0] : "", range: findRange(ctx) });
   });
-  return { money, moneyRange, bonuses: out.slice(0, 6) };
+  return { money, moneyRange, bonuses: cleanBonuses(out) };
 }
 
+/* ---------- earnings card ---------- */
 function daysToPayout(day) {
   const n = new Date(), today = new Date(n.getFullYear(), n.getMonth(), n.getDate());
   let t = new Date(n.getFullYear(), n.getMonth(), day);
   if (t < today) t = new Date(n.getFullYear(), n.getMonth() + 1, day);
   return Math.round((t - today) / 864e5);
 }
+const ord = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
 function renderSummary() {
   const s = load("snap", null);
   if (!s || s.money == null) return;
@@ -92,88 +109,113 @@ function renderSummary() {
   $("fill").style.width = Math.min(100, (s.money / cfg.goal) * 100) + "%";
   const left = Math.max(0, cfg.goal - s.money);
   $("goalText").textContent = (left > 0 ? "$" + left.toFixed(2) + " to reach $" + cfg.goal : "Goal of $" + cfg.goal + " reached") +
-    " \u00b7 payout on the " + cfg.payDay + "th in " + daysToPayout(cfg.payDay) + " day(s) \u00b7 updated " + new Date(s.seenAt).toLocaleString();
+    " \u00b7 payout on the " + ord(cfg.payDay) + " in " + daysToPayout(cfg.payDay) + " day(s) \u00b7 updated " + new Date(s.seenAt).toLocaleString();
 }
+
+/* ---------- bonus cards ---------- */
+function daysLeft(due) { return Math.ceil((new Date(due + "T23:59:59") - Date.now()) / 864e5); }
+function dayInfo(b) {
+  if (!b.range) return null;
+  const s = parseDate(b.range.start), e = parseDate(b.range.end);
+  if (!s || !e || e < s) return null;
+  s.setHours(0, 0, 0, 0); e.setHours(0, 0, 0, 0);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  return { s, e, today, n: Math.round((e - s) / 864e5) + 1 };
+}
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
+
+function renderBonuses() {
+  const box = $("bonusCards"); box.textContent = "";
+  const shown = bonuses.filter((b) => {
+    if (b.hidden) return false;
+    const i = dayInfo(b);
+    return !(i && i.e < i.today && !b.range.approx);
+  });
+  shown.forEach((b, idx) => {
+    const card = el("div", "card bonus" + (idx > 0 ? " small" : ""));
+    const head = el("div", "bhead");
+    head.append(el("div", "btitle", b.title));
+    const x = el("button", "small alt", "\u00d7"); x.title = "Hide this";
+    x.onclick = () => { b.hidden = true; save("bonuses", bonuses); renderBonuses(); };
+    head.append(x); card.append(head);
+    if (b.amount) card.append(el("div", "bamt", b.amount));
+    const info = dayInfo(b);
+    const sub = el("div", "muted", b.range ? rangeText(b.range) : b.due ? "Ends " + b.due + " (" + daysLeft(b.due) + " days left)" : b.when || "");
+    if (info && info.e.getTime() - info.today.getTime() <= 864e5) sub.className = "muted late";
+    card.append(sub);
+    if (info) {
+      let on = 0;
+      if (info.n <= 14) {
+        const row = el("div", "days");
+        for (let i = 0; i < info.n; i++) {
+          const d = new Date(info.s.getTime() + i * 864e5);
+          const key = b.id + ":" + isoDate(d);
+          const filled = key in marks ? marks[key] : d <= info.today;
+          if (filled) on++;
+          const seg = el("div", "seg" + (filled ? " on" : "") + (d.getTime() === info.today.getTime() ? " today" : ""), String(d.getDate()));
+          seg.onclick = () => { marks[key] = !filled; save("daymarks", marks); renderBonuses(); };
+          row.append(seg);
+        }
+        card.append(row);
+      } else {
+        on = Math.max(0, Math.min(info.n, Math.round((info.today - info.s) / 864e5) + 1));
+        const bar = el("div", "bar"), fill = el("div"); fill.style.width = (on / info.n) * 100 + "%";
+        bar.append(fill); card.append(bar);
+      }
+      card.append(el("div", "muted", on + " of " + info.n + " days" + (info.n <= 14 ? " \u00b7 tap a day to fill or clear it" : "")));
+    }
+    box.append(card);
+  });
+}
+const render = renderBonuses;
+
+/* ---------- applying results ---------- */
 function applyParsed(p) {
   const old = load("snap", null);
-  if (p.money === null && !p.bonuses.length) { $("pasteMsg").textContent = "Could not find earnings or bonuses in that text."; return; }
+  const list = cleanBonuses(p.bonuses || []);
+  if (p.money === null && !list.length) { $("pasteMsg").textContent = "Could not find earnings or bonuses in that text."; return; }
   const oldTitles = new Set(((old && old.bonuses) || []).map((b) => b.title));
-  const snap = { ...p, money: p.money !== null ? p.money : old ? old.money : null, moneyRange: p.moneyRange || (old && old.moneyRange) || null, seenAt: Date.now() };
+  const snap = { ...p, bonuses: list, money: p.money !== null ? p.money : old ? old.money : null, moneyRange: p.moneyRange || (old && old.moneyRange) || null, seenAt: Date.now() };
   save("snap", snap);
-  const prevDone = {}; bonuses.filter((b) => b.auto).forEach((b) => (prevDone[b.title] = b.done));
+  const prevHidden = {}; bonuses.filter((b) => b.auto).forEach((b) => (prevHidden[b.id] = b.hidden));
   bonuses = bonuses.filter((b) => !b.auto);
-  p.bonuses.forEach((b) => {
-    const end = b.range && parseDate(b.range.end);
-    const title = b.title + (b.amount ? " " + b.amount : "");
-    bonuses.push({ id: "a" + btoa(unescape(encodeURIComponent(b.title))).slice(0, 10), title, due: end ? isoDate(end) : "", auto: true, range: b.range, done: !!prevDone[title] });
+  list.forEach((b) => {
+    const end = b.range && parseDate(b.range.end), id = "a" + hash(norm(b.title));
+    bonuses.push({ id, title: b.title, amount: b.amount || "", when: b.when || "", due: end ? isoDate(end) : "", auto: true, range: b.range, hidden: !!prevHidden[id] });
   });
   save("bonuses", bonuses);
-  const fresh = p.bonuses.filter((b) => !oldTitles.has(b.title));
+  const fresh = list.filter((b) => !oldTitles.has(b.title));
   if (old && fresh.length) notify("New extra bonus", fresh.map((b) => b.title).join(", "), "new-bonus");
-  $("pasteMsg").textContent = "Updated: " + (p.money !== null ? "$" + p.money.toFixed(2) + ", " : "") + p.bonuses.length + " bonus(es) found.";
-  markChecked(); renderSummary(); render(); checkDue();
+  $("pasteMsg").textContent = "Updated: " + (p.money !== null ? "$" + p.money.toFixed(2) + ", " : "") + list.length + " bonus(es) found.";
+  markChecked(); renderSummary(); renderBonuses(); checkDue();
 }
 
+/* ---------- opening Facebook ---------- */
 function openInApp(url) {
-  const ua = navigator.userAgent;
-  const enc = encodeURIComponent(url);
-  if (/Android/i.test(ua)) {
-    location.href = `intent://facewebmodal/f?href=${enc}#Intent;scheme=fb;package=com.facebook.katana;S.browser_fallback_url=${enc};end`;
-  } else if (/iPhone|iPad/i.test(ua)) {
-    location.href = "fb://facewebmodal/f?href=" + enc;
-  } else {
-    window.open(url, "_blank");
-    $("hint").textContent = "The Facebook app can only be opened on a phone. Opened in the browser instead.";
-  }
+  const ua = navigator.userAgent, enc = encodeURIComponent(url);
+  if (/Android/i.test(ua)) location.href = `intent://facewebmodal/f?href=${enc}#Intent;scheme=fb;package=com.facebook.katana;S.browser_fallback_url=${enc};end`;
+  else if (/iPhone|iPad/i.test(ua)) location.href = "fb://facewebmodal/f?href=" + enc;
+  else { window.open(url, "_blank"); $("hint").textContent = "The Facebook app can only be opened on a phone. Opened in the browser instead."; }
   markChecked();
 }
-
 function markChecked() { save("last", Date.now()); renderLast(); }
-
 function renderLast() {
-  const t = load("last", 0);
-  const el = $("last");
-  if (!t) { el.textContent = "Not checked yet."; return; }
+  const t = load("last", 0), el2 = $("last");
+  if (!t) { el2.textContent = "Not checked yet."; return; }
   const h = Math.floor((Date.now() - t) / 3.6e6);
-  el.textContent = "Last checked: " + (h < 1 ? "less than 1 hour ago" : h + " hours ago");
-  el.className = h >= 12 ? "muted late" : "muted";
+  el2.textContent = "Last checked: " + (h < 1 ? "less than 1 hour ago" : h + " hours ago");
+  el2.className = h >= 12 ? "muted late" : "muted";
 }
 
-function daysLeft(due) {
-  const d = new Date(due + "T23:59:59");
-  return Math.ceil((d - Date.now()) / 864e5);
-}
-
-function render() {
-  const list = $("list"); list.textContent = "";
-  bonuses.sort((a, b) => (a.due || "9").localeCompare(b.due || "9"));
-  bonuses.filter((b) => !(b.auto && b.due && daysLeft(b.due) < 0 && !(b.range && b.range.approx))).forEach((b) => {
-    const row = document.createElement("div"); row.className = "item";
-    const left = document.createElement("div");
-    const name = document.createElement("div"); name.textContent = b.title; if (b.done) name.className = "done";
-    const sub = document.createElement("div"); sub.className = "muted";
-    if (b.range) { sub.textContent = rangeText(b.range); if (b.due && daysLeft(b.due) <= 1 && !b.done) sub.className = "muted late"; } else if (b.due) { const n = daysLeft(b.due); sub.textContent = n < 0 ? "Expired" : n === 0 ? "Ends today" : n + " day(s) left"; if (n <= 1 && !b.done) sub.className = "muted late"; }
-    left.append(name, sub);
-    const btns = document.createElement("div");
-    const d = document.createElement("button"); d.className = "small alt"; d.textContent = b.done ? "Undo" : "Done";
-    d.onclick = () => { b.done = !b.done; save("bonuses", bonuses); render(); };
-    const x = document.createElement("button"); x.className = "small alt"; x.textContent = "X";
-    x.onclick = () => { bonuses = bonuses.filter((i) => i.id !== b.id); save("bonuses", bonuses); render(); };
-    btns.append(d, " ", x);
-    row.append(left, btns); list.append(row);
-  });
-  if (!bonuses.length) list.innerHTML = '<div class="muted">No bonuses added yet.</div>';
-}
-
+/* ---------- notifications and calendar ---------- */
 async function notify(title, body, tag) {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   const reg = await navigator.serviceWorker.ready;
   reg.showNotification(title, { body, tag, icon: "icon-192.png", badge: "icon-192.png" });
 }
-
 function checkDue() {
   const sent = load("sent", {});
-  bonuses.filter((b) => !b.done && b.due).forEach((b) => {
+  bonuses.filter((b) => !b.hidden && b.due).forEach((b) => {
     const n = daysLeft(b.due);
     if (n >= 0 && n <= 2) {
       const key = b.id + ":" + n;
@@ -182,16 +224,13 @@ function checkDue() {
   });
   save("sent", sent);
 }
-
 function makeIcs(times) {
-  const pad = (n) => String(n).padStart(2, "0");
-  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0"), now = new Date();
   const day = now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate());
   const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//BonusReminder//EN"];
   times.forEach((t, i) => {
     const [h, m] = t.split(":");
-    lines.push("BEGIN:VEVENT", "UID:bonus-reminder-" + i + "@local", "DTSTAMP:" + day + "T000000Z",
-      "DTSTART:" + day + "T" + h + m + "00", "DURATION:PT15M", "RRULE:FREQ=DAILY",
+    lines.push("BEGIN:VEVENT", "UID:bonus-reminder-" + i + "@local", "DTSTAMP:" + day + "T000000Z", "DTSTART:" + day + "T" + h + m + "00", "DURATION:PT15M", "RRULE:FREQ=DAILY",
       "SUMMARY:Check Facebook extra bonus", "DESCRIPTION:Open Facebook monetization and check for new bonuses.",
       "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Check Facebook extra bonus", "TRIGGER:PT0M", "END:VALARM", "END:VEVENT");
   });
@@ -199,24 +238,7 @@ function makeIcs(times) {
   return lines.join("\r\n");
 }
 
-$("openBonus").onclick = () => openInApp(urls.bonus);
-$("openMon").onclick = () => openInApp(urls.mon);
-$("checked").onclick = markChecked;
-$("addB").onclick = () => {
-  const t = $("bTitle").value.trim(); if (!t) return;
-  bonuses.push({ id: Date.now().toString(36), title: t, due: $("bDue").value, done: false });
-  save("bonuses", bonuses); $("bTitle").value = ""; $("bDue").value = ""; render(); checkDue();
-};
-$("notif").onclick = async () => {
-  if (!("Notification" in window)) { alert("This browser does not support notifications."); return; }
-  const r = await Notification.requestPermission();
-  $("notif").textContent = r === "granted" ? "Notifications are on" : "Notifications blocked";
-  if (r === "granted") { notify("Bonus Reminder", "Notifications are working.", "test"); checkDue(); }
-};
-$("ics").onclick = () => {
-  const blob = new Blob([makeIcs([$("t1").value, $("t2").value])], { type: "text/calendar" });
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "bonus-reminder.ics"; a.click();
-};
+/* ---------- screenshot reading ---------- */
 function loadScript(src) {
   return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("load")); document.head.append(s); });
 }
@@ -229,6 +251,31 @@ async function prepImage(file) {
   if (sum / (d.length / 16) < 110) { for (let i = 0; i < d.length; i += 4) { d[i] = 255 - d[i]; d[i + 1] = 255 - d[i + 1]; d[i + 2] = 255 - d[i + 2]; } x.putImageData(img, 0, 0); }
   return c;
 }
+
+/* ---------- buttons ---------- */
+$("openBonus").onclick = () => openInApp(urls.bonus);
+$("openMon").onclick = () => openInApp(urls.mon);
+$("checked").onclick = markChecked;
+$("addB").onclick = () => {
+  const t = $("bTitle").value.trim(), a = +$("bFrom").value, b = +$("bTo").value;
+  if (!t || !a || !b || b < a || b > 31) { alert("Enter a name and a day range like 1 to 7."); return; }
+  const name = MONTHS[new Date().getMonth()], end = parseDate(name + " " + b);
+  bonuses.push({ id: "m" + Date.now().toString(36), title: t, amount: $("bAmt").value.trim(), when: "", due: end ? isoDate(end) : "", manual: true, range: { start: name + " " + a, end: name + " " + b, approx: true } });
+  save("bonuses", bonuses);
+  $("bTitle").value = $("bFrom").value = $("bTo").value = $("bAmt").value = "";
+  renderBonuses(); checkDue();
+};
+$("notif").onclick = async () => {
+  if (!("Notification" in window)) { alert("This browser does not support notifications."); return; }
+  const r = await Notification.requestPermission();
+  $("notif").textContent = r === "granted" ? "Notifications are on" : "Notifications blocked";
+  if (r === "granted") { notify("Bonus Reminder", "Notifications are working.", "test"); checkDue(); }
+};
+$("ics").onclick = () => {
+  const blob = new Blob([makeIcs([$("t1").value, $("t2").value])], { type: "text/calendar" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "bonus-reminder.ics"; a.click();
+};
+$("readBtn").onclick = () => applyParsed(parsePage($("paste").value));
 $("shotBtn").onclick = () => $("shot").click();
 $("shot").onchange = async (e) => {
   const files = [...e.target.files]; if (!files.length) return;
@@ -246,17 +293,16 @@ $("shot").onchange = async (e) => {
   } catch { msg.textContent = "Could not read the screenshot. Check your internet and try again."; }
   e.target.value = "";
 };
-$("readBtn").onclick = () => applyParsed(parsePage($("paste").value));
 $("saveU").onclick = () => {
-  cfg = { goal: Number($("goal").value) || 25, payDay: Number($("payDay").value) || 21 }; save("cfg", cfg); renderSummary();
   urls = { bonus: $("uBonus").value.trim() || DEFAULT_URL, mon: $("uMon").value.trim() || DEFAULT_URL };
   save("urls", urls);
+  cfg = { goal: Number($("goal").value) || 25, payDay: Number($("payDay").value) || 21 }; save("cfg", cfg); renderSummary();
 };
-
 let deferred;
 window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferred = e; $("install").hidden = false; });
 $("install").onclick = () => deferred && deferred.prompt();
 
+/* ---------- start ---------- */
 $("goal").value = cfg.goal; $("payDay").value = cfg.payDay;
 $("uBonus").value = urls.bonus; $("uMon").value = urls.mon;
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
@@ -272,5 +318,5 @@ if (location.hash.startsWith("#sync=")) {
 const shared = new URLSearchParams(location.search);
 const sharedText = shared.get("text") || shared.get("title");
 if (sharedText) { $("paste").value = sharedText; history.replaceState(null, "", location.pathname); applyParsed(parsePage(sharedText)); }
-render(); renderLast(); renderSummary(); checkDue();
-setInterval(() => { renderLast(); checkDue(); }, 60000);
+renderBonuses(); renderLast(); renderSummary(); checkDue();
+setInterval(() => { renderLast(); checkDue(); renderBonuses(); }, 60000);

@@ -7,24 +7,32 @@
 <link rel="icon" href="icon-192.png">
 <title>Bonus Reminder</title>
 <style>
- :root{--bg:#f0f2f5;--card:#fff;--text:#111;--muted:#65676b;--blue:#1877f2;--warn:#d93025}
+ :root{--bg:#f0f2f5;--card:#fff;--text:#111;--muted:#65676b;--blue:#1877f2;--warn:#d93025;--green:#31a24c}
  @media (prefers-color-scheme:dark){:root{--bg:#18191a;--card:#242526;--text:#e4e6eb;--muted:#b0b3b8}}
  *{box-sizing:border-box}
  body{margin:0;font:16px system-ui,sans-serif;background:var(--bg);color:var(--text);padding:12px;max-width:560px;margin:auto}
  h1{font-size:20px;margin:6px 0 12px} h2{font-size:16px;margin:0 0 8px}
  .card{background:var(--card);border-radius:12px;padding:12px;margin-bottom:12px}
+ .money{font-size:38px;font-weight:700;margin:2px 0}
+ .bar{height:12px;background:var(--bg);border-radius:6px;overflow:hidden;margin:8px 0}
+ .bar>div{height:100%;background:var(--green);width:0}
+ .btitle{font-size:20px;font-weight:600}
+ .bamt{font-size:26px;font-weight:700;color:var(--green);margin:2px 0}
+ .bonus.small .btitle{font-size:16px}
+ .bonus.small .bamt{font-size:20px}
+ .bhead{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+ .days{display:flex;gap:4px;margin:8px 0}
+ .seg{flex:1;min-height:34px;border-radius:6px;background:var(--bg);color:var(--muted);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600}
+ .seg.on{background:var(--green);color:#fff}
+ .seg.today{outline:2px solid var(--blue)}
  button{width:100%;padding:14px;margin:4px 0;border:0;border-radius:10px;background:var(--blue);color:#fff;font-size:16px}
  button.alt{background:var(--bg);color:var(--text)}
- button.small{width:auto;padding:6px 10px;font-size:13px;margin:0}
+ button.small{width:auto;padding:4px 10px;font-size:14px;margin:0}
  input{width:100%;padding:10px;margin:4px 0;border-radius:8px;border:1px solid var(--muted);background:var(--card);color:var(--text);font-size:15px}
- .row{display:flex;gap:8px} .row>*{flex:1}
- .money{font-size:32px;font-weight:700;margin:2px 0}
- .bar{height:10px;background:var(--bg);border-radius:6px;overflow:hidden;margin:6px 0}
- .bar>div{height:100%;background:#31a24c;width:0}
  textarea{width:100%;height:90px;padding:8px;border-radius:8px;border:1px solid var(--muted);background:var(--card);color:var(--text)}
+ .row{display:flex;gap:8px} .row>*{flex:1}
  .muted{color:var(--muted);font-size:13px} .late{color:var(--warn);font-weight:600}
- .item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--bg)}
- .done{opacity:.5;text-decoration:line-through}
+ summary{font-weight:600;padding:4px 0}
 </style></head>
 <body>
 <h1>Bonus Reminder</h1>
@@ -34,12 +42,14 @@
  <div class="money" id="money">--</div>
  <div class="muted" id="period"></div>
  <div class="bar"><div id="fill"></div></div>
- <div class="muted" id="goalText">Paste your page text below to load it.</div>
+ <div class="muted" id="goalText">Read a screenshot below to load it.</div>
 </div>
+
+<div id="bonusCards"></div>
 
 <div class="card">
  <button id="openBonus">Open Extra Bonus in Facebook app</button>
- <button id="openMon">Open Monetization in Facebook app</button>
+ <button id="openMon" class="alt">Open Monetization in Facebook app</button>
  <button class="alt" id="checked">I checked it just now</button>
  <div class="muted" id="last"></div>
  <div class="muted" id="hint"></div>
@@ -47,18 +57,11 @@
 
 <div class="card">
  <h2>Update from Facebook page</h2>
- <textarea id="paste" placeholder="Open your monetization page in Chrome, select all the text, copy it, and paste it here"></textarea>
  <input type="file" id="shot" accept="image/*" multiple hidden>
  <button id="shotBtn">Read from screenshot(s)</button>
+ <textarea id="paste" placeholder="Or paste the page text here"></textarea>
  <button id="readBtn" class="alt">Read pasted text</button>
  <div class="muted" id="pasteMsg"></div>
-</div>
-
-<div class="card">
- <h2>Active bonuses</h2>
- <input id="bTitle" placeholder="Bonus name (example: Reels bonus)">
- <div class="row"><input id="bDue" type="date"><button id="addB" style="margin:4px 0">Add</button></div>
- <div id="list"></div>
 </div>
 
 <div class="card">
@@ -66,16 +69,24 @@
  <button id="notif" class="alt">Turn on notifications</button>
  <div class="row"><input id="t1" type="time" value="09:00"><input id="t2" type="time" value="20:00"></div>
  <button id="ics">Add daily alarms to my calendar</button>
- <div class="muted">Notifications about your listed bonuses show when you open this app. The calendar alarms ring every day even when the app is closed.</div>
+ <div class="muted">Notifications show when you open this app. The calendar alarms ring every day even when the app is closed.</div>
 </div>
 
-<div class="card">
- <h2>Settings</h2>
+<details class="card">
+ <summary>Add a bonus manually</summary>
+ <input id="bTitle" placeholder="Bonus name (example: Reels bonus)">
+ <div class="row"><input id="bFrom" type="number" min="1" max="31" placeholder="From day (1)"><input id="bTo" type="number" min="1" max="31" placeholder="To day (7)"></div>
+ <input id="bAmt" placeholder="Amount (optional, example: $25)">
+ <button id="addB">Add bonus</button>
+</details>
+
+<details class="card">
+ <summary>Settings</summary>
  <div class="row"><input id="goal" type="number" placeholder="Payout goal $"><input id="payDay" type="number" placeholder="Payout day"></div>
  <input id="uBonus" placeholder="Extra bonus page URL">
  <input id="uMon" placeholder="Monetization page URL">
- <button class="alt" id="saveU">Save links</button>
+ <button class="alt" id="saveU">Save</button>
  <button class="alt" id="install" hidden>Install this app</button>
-</div>
+</details>
 <script src="app.js"></script>
 </body></html>
