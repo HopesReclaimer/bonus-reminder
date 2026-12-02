@@ -29,10 +29,15 @@
  button.alt{background:var(--bg);color:var(--text)}
  button.small{width:auto;padding:4px 10px;font-size:14px;margin:0}
  input{width:100%;padding:10px;margin:4px 0;border-radius:8px;border:1px solid var(--muted);background:var(--card);color:var(--text);font-size:15px}
+ select{width:100%;padding:10px;margin:4px 0;border-radius:8px;border:1px solid var(--muted);background:var(--card);color:var(--text);font-size:15px}
  textarea{width:100%;height:90px;padding:8px;border-radius:8px;border:1px solid var(--muted);background:var(--card);color:var(--text)}
  .row{display:flex;gap:8px} .row>*{flex:1}
  .muted{color:var(--muted);font-size:13px} .late{color:var(--warn);font-weight:600}
  summary{font-weight:600;padding:4px 0}
+ .how{margin-top:6px;border-top:1px solid var(--bg);padding-top:6px}
+ .how summary{font-size:15px;color:var(--blue)}
+ .how ul{margin:6px 0 0;padding-left:20px;font-size:14px;line-height:1.45}
+ .how li{margin-bottom:4px}
 </style></head>
 <body>
 <h1>Bonus Reminder</h1>
@@ -77,12 +82,15 @@
  <input id="bTitle" placeholder="Bonus name (example: Reels bonus)">
  <div class="row"><input id="bFrom" type="number" min="1" max="31" placeholder="From day (1)"><input id="bTo" type="number" min="1" max="31" placeholder="To day (7)"></div>
  <input id="bAmt" placeholder="Amount (optional, example: $25)">
+ <textarea id="bDetails" placeholder="What do you need to do? (optional, one step per line)"></textarea>
  <button id="addB">Add bonus</button>
 </details>
 
 <details class="card">
  <summary>Settings</summary>
  <div class="row"><input id="goal" type="number" placeholder="Payout goal $"><input id="payDay" type="number" placeholder="Payout day"></div>
+ <label class="muted">How to open the Facebook app</label>
+ <select id="linkStyle"><option value="https">Style 1: open the page link in the Facebook app</option><option value="modal">Style 2: open inside the app (older method)</option><option value="browser">Style 3: browser only</option></select>
  <input id="uBonus" placeholder="Extra bonus page URL">
  <input id="uMon" placeholder="Monetization page URL">
  <button class="alt" id="saveU">Save</button>

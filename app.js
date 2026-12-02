@@ -66,7 +66,7 @@ function cleanBonuses(list) {
   list.forEach((b) => {
     const key = norm(b.title || "");
     const sig = (b.range ? b.range.start + "|" + b.range.end : "") + "|" + (b.amount || "");
-    if (!key || (!b.range && !b.amount && !b.when)) return;
+    if (!key || (!b.range && !b.amount && !b.when && !(b.details && b.details.length >= 2))) return;
     if ([...names].some((k) => k.includes(key) || key.includes(k)) || (sig !== "|" && sigs.has(sig))) return;
     names.add(key); sigs.add(sig); out.push(b);
   });
@@ -82,13 +82,26 @@ function parsePage(text) {
     if (LABEL.test(ctx)) { money = parseFloat(m[0].replace(/[$,\s]/g, "")); moneyRange = findRange(lines.slice(Math.max(0, i - 3), i + 4).join(" | ")); }
   }
   const out = [];
+  const isTitle = (l) => /bonus/i.test(l) && l.length <= 60 && l.split(/\s+/).length <= 8 && !FLUFF.test(l);
+  const pickAmount = (arr) => {
+    let first = "";
+    for (const x of arr) {
+      const m = x && x.match(MONEY); if (!m) continue;
+      if (/(earn|up to|bonus|reward|get|receive|win|extra)/i.test(x)) return m[0].replace(/\s/g, "");
+      if (!first) first = m[0].replace(/\s/g, "");
+    }
+    return first;
+  };
   lines.forEach((l, i) => {
-    if (!/bonus/i.test(l) || l.length > 60 || l.split(/\s+/).length > 8 || FLUFF.test(l)) return;
-    let end = i + 1; while (end < lines.length && end < i + 5 && !/bonus/i.test(lines[end])) end++;
-    const ctx = lines.slice(i, end).join(" | ");
+    if (!isTitle(l)) return;
+    let end = i + 1; while (end < lines.length && end < i + 13 && !isTitle(lines[end])) end++;
+    const body = lines.slice(i + 1, end);
+    const ctx = [l, ...body.slice(0, 6)].join(" | ");
     if (DEAD.test(ctx)) return;
-    const amt = ctx.match(MONEY), w = ctx.match(/\d+\s+(?:day|days|hour|hours)\s+(?:left|remaining)/i);
-    out.push({ title: l, amount: amt ? amt[0] : "", when: w ? w[0] : "", range: findRange(ctx) });
+    const near = [lines[i - 2], lines[i - 1]].filter((x) => x && !isTitle(x) && /(earn|up to|reward|bonus)/i.test(x));
+    const w = ctx.match(/\d+\s+(?:day|days|hour|hours)\s+(?:left|remaining)/i);
+    const details = body.filter((x) => x.length >= 4 && x.length <= 160 && !/^[\s$\d.,|:\u2013\u2014-]+$/.test(x) && !(x.length < 25 && findRange(x)) && !/(learn more|see more|view all|see all|tap to)/i.test(x)).slice(0, 8);
+    out.push({ title: l, amount: pickAmount([l, ...body.slice(0, 8), ...near]), when: w ? w[0] : "", range: findRange(ctx) || findRange(near.join(" | ")), details });
   });
   return { money, moneyRange, bonuses: cleanBonuses(out) };
 }
@@ -138,7 +151,7 @@ function renderBonuses() {
     const x = el("button", "small alt", "\u00d7"); x.title = "Hide this";
     x.onclick = () => { b.hidden = true; save("bonuses", bonuses); renderBonuses(); };
     head.append(x); card.append(head);
-    if (b.amount) card.append(el("div", "bamt", b.amount));
+    if (b.amount) { card.append(el("div", "muted", "Bonus amount")); card.append(el("div", "bamt", b.amount)); }
     const info = dayInfo(b);
     const sub = el("div", "muted", b.range ? rangeText(b.range) : b.due ? "Ends " + b.due + " (" + daysLeft(b.due) + " days left)" : b.when || "");
     if (info && info.e.getTime() - info.today.getTime() <= 864e5) sub.className = "muted late";
@@ -164,6 +177,10 @@ function renderBonuses() {
       }
       card.append(el("div", "muted", on + " of " + info.n + " days" + (info.n <= 14 ? " \u00b7 tap a day to fill or clear it" : "")));
     }
+    if (b.details && b.details.length) {
+      const dd = el("details", "how"); dd.append(el("summary", "", "How to get this bonus"));
+      const ul = el("ul"); b.details.forEach((t) => ul.append(el("li", "", t))); dd.append(ul); card.append(dd);
+    }
     box.append(card);
   });
 }
@@ -181,7 +198,7 @@ function applyParsed(p) {
   bonuses = bonuses.filter((b) => !b.auto);
   list.forEach((b) => {
     const end = b.range && parseDate(b.range.end), id = "a" + hash(norm(b.title));
-    bonuses.push({ id, title: b.title, amount: b.amount || "", when: b.when || "", due: end ? isoDate(end) : "", auto: true, range: b.range, hidden: !!prevHidden[id] });
+    bonuses.push({ id, title: b.title, amount: b.amount || "", details: b.details || [], when: b.when || "", due: end ? isoDate(end) : "", auto: true, range: b.range, hidden: !!prevHidden[id] });
   });
   save("bonuses", bonuses);
   const fresh = list.filter((b) => !oldTitles.has(b.title));
@@ -192,9 +209,16 @@ function applyParsed(p) {
 
 /* ---------- opening Facebook ---------- */
 function openInApp(url) {
-  const ua = navigator.userAgent, enc = encodeURIComponent(url);
-  if (/Android/i.test(ua)) location.href = `intent://facewebmodal/f?href=${enc}#Intent;scheme=fb;package=com.facebook.katana;S.browser_fallback_url=${enc};end`;
-  else if (/iPhone|iPad/i.test(ua)) location.href = "fb://facewebmodal/f?href=" + enc;
+  const ua = navigator.userAgent, enc = encodeURIComponent(url), style = cfg.linkStyle || "https";
+  if (/Android/i.test(ua)) {
+    if (style === "browser") window.open(url, "_blank");
+    else if (style === "modal") location.href = `intent://facewebmodal/f?href=${enc}#Intent;scheme=fb;package=com.facebook.katana;S.browser_fallback_url=${enc};end`;
+    else {
+      let u; try { u = new URL(url); } catch { u = null; }
+      if (!u) { window.open(url, "_blank"); return; }
+      location.href = `intent://${u.host}${u.pathname}${u.search}#Intent;scheme=https;package=com.facebook.katana;S.browser_fallback_url=${enc};end`;
+    }
+  } else if (/iPhone|iPad/i.test(ua)) location.href = "fb://facewebmodal/f?href=" + enc;
   else { window.open(url, "_blank"); $("hint").textContent = "The Facebook app can only be opened on a phone. Opened in the browser instead."; }
   markChecked();
 }
@@ -260,9 +284,9 @@ $("addB").onclick = () => {
   const t = $("bTitle").value.trim(), a = +$("bFrom").value, b = +$("bTo").value;
   if (!t || !a || !b || b < a || b > 31) { alert("Enter a name and a day range like 1 to 7."); return; }
   const name = MONTHS[new Date().getMonth()], end = parseDate(name + " " + b);
-  bonuses.push({ id: "m" + Date.now().toString(36), title: t, amount: $("bAmt").value.trim(), when: "", due: end ? isoDate(end) : "", manual: true, range: { start: name + " " + a, end: name + " " + b, approx: true } });
+  bonuses.push({ id: "m" + Date.now().toString(36), title: t, amount: $("bAmt").value.trim(), details: $("bDetails").value.split("\n").map((s) => s.trim()).filter(Boolean), when: "", due: end ? isoDate(end) : "", manual: true, range: { start: name + " " + a, end: name + " " + b, approx: true } });
   save("bonuses", bonuses);
-  $("bTitle").value = $("bFrom").value = $("bTo").value = $("bAmt").value = "";
+  $("bTitle").value = $("bFrom").value = $("bTo").value = $("bAmt").value = $("bDetails").value = "";
   renderBonuses(); checkDue();
 };
 $("notif").onclick = async () => {
@@ -287,7 +311,7 @@ $("shot").onchange = async (e) => {
     let text = "";
     for (const f of files) { const r = await worker.recognize(await prepImage(f)); text += r.data.text + "\n"; }
     await worker.terminate();
-    text = text.replace(/\bS(?=\d[\d,]*\.\d{2}\b)/g, "$");
+    text = text.replace(/\bS(?=\d)/g, "$");
     $("paste").value = text;
     applyParsed(parsePage(text));
   } catch { msg.textContent = "Could not read the screenshot. Check your internet and try again."; }
@@ -296,14 +320,14 @@ $("shot").onchange = async (e) => {
 $("saveU").onclick = () => {
   urls = { bonus: $("uBonus").value.trim() || DEFAULT_URL, mon: $("uMon").value.trim() || DEFAULT_URL };
   save("urls", urls);
-  cfg = { goal: Number($("goal").value) || 25, payDay: Number($("payDay").value) || 21 }; save("cfg", cfg); renderSummary();
+  cfg = { goal: Number($("goal").value) || 25, payDay: Number($("payDay").value) || 21, linkStyle: $("linkStyle").value }; save("cfg", cfg); renderSummary();
 };
 let deferred;
 window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); deferred = e; $("install").hidden = false; });
 $("install").onclick = () => deferred && deferred.prompt();
 
 /* ---------- start ---------- */
-$("goal").value = cfg.goal; $("payDay").value = cfg.payDay;
+$("goal").value = cfg.goal; $("payDay").value = cfg.payDay; $("linkStyle").value = cfg.linkStyle || "https";
 $("uBonus").value = urls.bonus; $("uMon").value = urls.mon;
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 if ("Notification" in window && Notification.permission === "granted") $("notif").textContent = "Notifications are on";
