@@ -18,12 +18,24 @@
  button.small{width:auto;padding:6px 10px;font-size:13px;margin:0}
  input{width:100%;padding:10px;margin:4px 0;border-radius:8px;border:1px solid var(--muted);background:var(--card);color:var(--text);font-size:15px}
  .row{display:flex;gap:8px} .row>*{flex:1}
+ .money{font-size:32px;font-weight:700;margin:2px 0}
+ .bar{height:10px;background:var(--bg);border-radius:6px;overflow:hidden;margin:6px 0}
+ .bar>div{height:100%;background:#31a24c;width:0}
+ textarea{width:100%;height:90px;padding:8px;border-radius:8px;border:1px solid var(--muted);background:var(--card);color:var(--text)}
  .muted{color:var(--muted);font-size:13px} .late{color:var(--warn);font-weight:600}
  .item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--bg)}
  .done{opacity:.5;text-decoration:line-through}
 </style></head>
 <body>
 <h1>Bonus Reminder</h1>
+
+<div class="card">
+ <div class="muted">Monetization earnings</div>
+ <div class="money" id="money">--</div>
+ <div class="muted" id="period"></div>
+ <div class="bar"><div id="fill"></div></div>
+ <div class="muted" id="goalText">Paste your page text below to load it.</div>
+</div>
 
 <div class="card">
  <button id="openBonus">Open Extra Bonus in Facebook app</button>
@@ -34,7 +46,14 @@
 </div>
 
 <div class="card">
- <h2>My bonuses</h2>
+ <h2>Update from Facebook page</h2>
+ <textarea id="paste" placeholder="Open your monetization page in Chrome, select all the text, copy it, and paste it here"></textarea>
+ <button id="readBtn">Read earnings and bonuses</button>
+ <div class="muted" id="pasteMsg"></div>
+</div>
+
+<div class="card">
+ <h2>Active bonuses</h2>
  <input id="bTitle" placeholder="Bonus name (example: Reels bonus)">
  <div class="row"><input id="bDue" type="date"><button id="addB" style="margin:4px 0">Add</button></div>
  <div id="list"></div>
@@ -50,6 +69,7 @@
 
 <div class="card">
  <h2>Settings</h2>
+ <div class="row"><input id="goal" type="number" placeholder="Payout goal $"><input id="payDay" type="number" placeholder="Payout day"></div>
  <input id="uBonus" placeholder="Extra bonus page URL">
  <input id="uMon" placeholder="Monetization page URL">
  <button class="alt" id="saveU">Save links</button>
