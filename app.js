@@ -137,19 +137,31 @@ function dayInfo(b) {
 }
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
 
+let overrides = load("bonusDays", {});
+function taskProgress(lines) {
+  const re = /(?<![\d\/])(\d[\d,]*)\s*(?:\/|of)\s*(\d[\d,]*)(?![\d\/]|\.\d)/i;
+  for (const l of lines || []) {
+    const m = l.match(re);
+    if (!m || !/[a-z]{3,}/i.test(l.replace(re, ""))) continue;
+    const n = +m[1].replace(/,/g, ""), t = +m[2].replace(/,/g, "");
+    if (t >= 2 && n <= t) return { n, t, text: l.length > 70 ? l.slice(0, 70) + "..." : l };
+  }
+  return null;
+}
+
 function renderBonuses() {
   const box = $("bonusCards"); box.textContent = "";
-  const shown = bonuses.filter((b) => {
-    if (b.hidden) return false;
-    const i = dayInfo(b);
-    return !(i && i.e < i.today && !b.range.approx);
-  });
-  shown.forEach((b, idx) => {
+  const list = bonuses.filter((b) => !b.hidden).map((b) => {
+    const ov = overrides[b.id];
+    return { ...b, orig: b, ov: !!ov, range: ov ? { start: ov.start, end: ov.end, approx: true } : b.range };
+  }).filter((b) => { const i = dayInfo(b); return !(i && i.e < i.today && !b.range.approx); });
+  list.forEach((b, idx) => {
+    const id = b.id;
     const card = el("div", "card bonus" + (idx > 0 ? " small" : ""));
     const head = el("div", "bhead");
     head.append(el("div", "btitle", b.title));
     const x = el("button", "small alt", "\u00d7"); x.title = "Hide this";
-    x.onclick = () => { b.hidden = true; save("bonuses", bonuses); renderBonuses(); };
+    x.onclick = () => { b.orig.hidden = true; save("bonuses", bonuses); renderBonuses(); };
     head.append(x); card.append(head);
     if (b.amount) { card.append(el("div", "muted", "Bonus amount")); card.append(el("div", "bamt", b.amount)); }
     const info = dayInfo(b);
@@ -162,7 +174,7 @@ function renderBonuses() {
         const row = el("div", "days");
         for (let i = 0; i < info.n; i++) {
           const d = new Date(info.s.getTime() + i * 864e5);
-          const key = b.id + ":" + isoDate(d);
+          const key = id + ":" + isoDate(d);
           const filled = key in marks ? marks[key] : d <= info.today;
           if (filled) on++;
           const seg = el("div", "seg" + (filled ? " on" : "") + (d.getTime() === info.today.getTime() ? " today" : ""), String(d.getDate()));
@@ -177,6 +189,32 @@ function renderBonuses() {
       }
       card.append(el("div", "muted", on + " of " + info.n + " days" + (info.n <= 14 ? " \u00b7 tap a day to fill or clear it" : "")));
     }
+    const pr = taskProgress(b.details);
+    if (pr) {
+      card.append(el("div", "muted", "Task progress: " + pr.text));
+      const bar = el("div", "bar"), fill = el("div"); fill.style.width = Math.min(100, (pr.n / pr.t) * 100) + "%";
+      bar.append(fill); card.append(bar);
+    }
+    const sd = el("details", "how");
+    sd.append(el("summary", "", info ? "Change the days" : "No dates found - set the days"));
+    const row = el("div", "row");
+    const fi = el("input"); fi.type = "number"; fi.min = 1; fi.max = 31; fi.placeholder = "From day (1)";
+    const ti = el("input"); ti.type = "number"; ti.min = 1; ti.max = 31; ti.placeholder = "To day (7)";
+    const ok = el("button", "small", "Set");
+    ok.onclick = () => {
+      const a = +fi.value, c = +ti.value;
+      if (!a || !c || c < a || c > 31) return;
+      const name = MONTHS[new Date().getMonth()];
+      overrides[id] = { start: name + " " + a, end: name + " " + c };
+      save("bonusDays", overrides); renderBonuses();
+    };
+    row.append(fi, ti, ok); sd.append(row);
+    if (b.ov) {
+      const rs = el("button", "small alt", "Use the dates from the page");
+      rs.onclick = () => { delete overrides[id]; save("bonusDays", overrides); renderBonuses(); };
+      sd.append(rs);
+    }
+    card.append(sd);
     if (b.details && b.details.length) {
       const dd = el("details", "how"); dd.append(el("summary", "", "How to get this bonus"));
       const ul = el("ul"); b.details.forEach((t) => ul.append(el("li", "", t))); dd.append(ul); card.append(dd);
